@@ -2,8 +2,16 @@
   "name": "@local/fullwidth-conversation",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Full-width transcript and composer for the Web conversation.",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-web-app": ">=0.2.2-rc.1 <0.3.0-0"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -16,6 +24,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "LICENSE",
     "README.md"
   ],
   "dsh": {
@@ -25,6 +34,16 @@
     "client": {
       "platform": "web",
       "immediately": true
+    },
+    "compatibility": {
+      "dsh": ">=0.2.2-rc.1 <0.3.0-0",
+      "dshReleases": {
+        "0.2.2-rc.5": "compatible"
+      },
+      "profiles": [
+        "web",
+        "desktop"
+      ]
     }
   },
   "repository": {
