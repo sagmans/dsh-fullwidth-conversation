@@ -9,7 +9,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TIMEOUT_MS = 30_000;
 const MAX_FILES = 300;
 const MAX_BYTES = 10_000_000;
-const SOURCE_EXT = /\.(?:js|mjs|json|yml|toml|svg|md)$/u;
+const SOURCE_FILE = /^(?:LICENSE|.+\.(?:js|mjs|json|yml|toml|svg|md))$/u;
 const LOCAL_SHELL = /^(?:scripts\/setup-hooks|\.githooks\/[^/]+\.d\/[^/]+|(?!\.githooks\/).+\.sh)$/u;
 const TEMPLATE_SHELL = /^scripts\/setup-hooks$/u;
 const BASH_SHEBANG = /^#!\s*(?:\/usr\/bin\/env\s+(?:-S\s+)?bash|\/\S*\/bash)(?:\s|$)/u;
@@ -49,7 +49,27 @@ const PRIVACY_PATTERNS = [
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/u,
 ];
 const UNSAFE_SOURCE = /\b(?:eval\s*\(|new\s+Function\s*\(|document\.write\s*\()/u;
-const REQUIRED_FILES = ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'README.md'];
+const REQUIRED_FILES = ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'LICENSE', 'README.md'];
+const EXPECTED_LICENSE = 'MIT';
+const LICENSE_HEADER = 'MIT License\n';
+const LICENSE_COPYRIGHT = /^Copyright \(c\) \d{4}(?:-\d{4})? \S.+$/mu;
+const LICENSE_PERMISSION_CLAUSE = 'Permission is hereby granted, free of charge,';
+const FORBIDDEN_DEP_MAP_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+const FORBIDDEN_BUNDLED_DEP_KEYS = ['bundledDependencies', 'bundleDependencies'];
+const EXPECTED_DSH_PEER = '@deepseek-ai/dsh-web-app';
+const EXPECTED_PROFILES = ['web', 'desktop'];
+const COMPATIBLE_RELEASE_STATUS = 'compatible';
+const INCOMPATIBLE_RELEASE_STATUS = 'incompatible';
+const DSH_RELEASE_STATUSES = new Set([COMPATIBLE_RELEASE_STATUS, INCOMPATIBLE_RELEASE_STATUS, 'untested']);
+const RANGE_CLAUSE_SEPARATOR = ' || ';
+const LOWER_BOUND_PREFIX = '>=';
+const UPPER_BOUND_PREFIX = '<';
+const PRE_ZERO = 0;
+const PRE_RC = 1;
+const PRE_STABLE = 2;
+// Parses stable, `-0`, or `-rc.N` versions into sortable 5-tuples; rejects alphas and leading zeros.
+const SEMVER_VERSION =
+  /^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<pre>0|rc\.(?<rc>0|[1-9]\d*)))?$/u;
 const mode = process.argv[2] ?? 'full';
 const IS_STAGED = mode === 'staged';
 
@@ -114,12 +134,12 @@ function parseVersion(text) {
   return token ? parseExactVersion(token) : null;
 }
 
-/** Fail closed unless `actual` meets or exceeds the pinned `minimum` triple. */
-function versionAtLeast(actual, minimum) {
-  for (let i = 0; i < minimum.length; i += 1) {
-    if (actual[i] !== minimum[i]) return actual[i] > minimum[i];
+/** Compare equal-length numeric version tuples lexicographically. */
+function compareTuples(a, b) {
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
   }
-  return true;
+  return 0;
 }
 
 /**
@@ -161,7 +181,7 @@ function requireTool(name) {
   if (!minimum) throw new CheckError(`${MISE_CONFIG}: missing required pin for ${name}`);
   const out = name === 'node' ? process.versions.node : run(name, ['--version']);
   const actual = parseVersion(out);
-  if (!actual || !versionAtLeast(actual, minimum)) {
+  if (!actual || compareTuples(actual, minimum) < 0) {
     throw new CheckError(
       `${name} >= ${minimum.join('.')} required (see ${MISE_CONFIG}); found ${actual ? actual.join('.') : 'unknown'}`,
     );
@@ -231,22 +251,185 @@ function checkSource(path) {
   if (/\.(?:js|mjs)$/u.test(path)) checkJavaScript(path, text);
 }
 
+/** Reject null, primitives, and arrays when inspecting structured manifest fields. */
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Parse stable, `-0`, or `-rc.N` SemVer strings into sortable tuples; rejects alphas. */
+function parseSemver(text) {
+  const groups = typeof text === 'string' ? SEMVER_VERSION.exec(text)?.groups : null;
+  if (!groups) return null;
+  const preKind = groups.pre === undefined ? PRE_STABLE : groups.pre === '0' ? PRE_ZERO : PRE_RC;
+  return {
+    tuple: [Number(groups.major), Number(groups.minor), Number(groups.patch), preKind, Number(groups.rc ?? 0)],
+    preKind,
+  };
+}
+
+/** Reject pins, alpha or `-0` lower bounds, and ranges missing a `-0` prerelease ceiling. */
+function parseDshRangeClause(clause, field) {
+  const parts = clause.split(' ');
+  const lower = parts.length === 2 && parts[0].startsWith(LOWER_BOUND_PREFIX)
+    ? parseSemver(parts[0].slice(LOWER_BOUND_PREFIX.length))
+    : null;
+  const upper = parts.length === 2 && parts[1].startsWith(UPPER_BOUND_PREFIX)
+    ? parseSemver(parts[1].slice(UPPER_BOUND_PREFIX.length))
+    : null;
+  if (!lower || lower.preKind === PRE_ZERO || !upper || upper.preKind !== PRE_ZERO) {
+    throw new CheckError(
+      `manifest: ${field} must use bounded >=lower <upper-0 range without alpha or -0 lower bounds: ${clause}`,
+    );
+  }
+  if (compareTuples(lower.tuple, upper.tuple) >= 0) {
+    throw new CheckError(`manifest: ${field} lower bound must precede upper -0 ceiling: ${clause}`);
+  }
+  return { lower, upper };
+}
+
+/** Parse one or more `||`-separated bounded DSH range clauses. */
+function parseDshRange(range, field) {
+  if (typeof range !== 'string' || !range || range !== range.trim()) {
+    throw new CheckError(`manifest: ${field} must be a trimmed non-empty range string`);
+  }
+  return range.split(RANGE_CLAUSE_SEPARATOR).map((clause) => parseDshRangeClause(clause, field));
+}
+
+/** Match DSH runtime `engines.dsh` semantics (`includePrerelease: true`). */
+function clauseCoversDsh(clause, release) {
+  return compareTuples(release.tuple, clause.lower.tuple) >= 0 && compareTuples(release.tuple, clause.upper.tuple) < 0;
+}
+
+/** Match strict npm/pnpm peer resolution where prereleases only match their own core tuple. */
+function clauseCoversStrictPeer(clause, release) {
+  if (!clauseCoversDsh(clause, release)) return false;
+  if (release.preKind === PRE_STABLE) return true;
+  return clause.lower.preKind === PRE_RC &&
+    compareTuples(release.tuple.slice(0, 3), clause.lower.tuple.slice(0, 3)) === 0;
+}
+
+/** Reject runtime, dev, optional, and bundled dependency fields so zero packages are pulled in. */
+function checkForbiddenDependencies(manifest) {
+  for (const key of FORBIDDEN_DEP_MAP_KEYS) {
+    if (!Object.hasOwn(manifest, key)) continue;
+    if (!isPlainObject(manifest[key]) || Object.keys(manifest[key]).length > 0) {
+      throw new CheckError(`dependency review required: ${key} must remain empty`);
+    }
+  }
+  for (const key of FORBIDDEN_BUNDLED_DEP_KEYS) {
+    if (!Object.hasOwn(manifest, key)) continue;
+    if (!Array.isArray(manifest[key]) || manifest[key].length > 0) {
+      throw new CheckError(`dependency review required: ${key} must remain empty`);
+    }
+  }
+}
+
 /** Distribution is an explicit allowlist, not whatever happens to be in a checkout. */
 function checkManifestShape(manifest) {
   if (manifest.type !== 'module' || typeof manifest.name !== 'string' || !/^@[^/]+\/[^/]+$/u.test(manifest.name)) {
     throw new CheckError('manifest: require scoped ESM package');
   }
+  if (manifest.private !== true) {
+    throw new CheckError('manifest: package must remain private');
+  }
   if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u.test(manifest.version)) {
     throw new CheckError('manifest: require a valid release version');
   }
-  for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-    if (Object.keys(manifest[key] ?? {}).length) {
-      throw new CheckError(`dependency review required: ${key} must remain empty`);
-    }
-  }
+  checkForbiddenDependencies(manifest);
   if (!Array.isArray(manifest.files) || !manifest.files.length) {
     throw new CheckError('manifest: missing distribution allowlist');
   }
+}
+
+/** Keep MIT metadata and the distributed LICENSE text synchronized. */
+function checkLicense(manifest) {
+  if (manifest.license !== EXPECTED_LICENSE) {
+    throw new CheckError(`manifest: license must be ${EXPECTED_LICENSE}`);
+  }
+  const text = read('LICENSE');
+  if (!text.startsWith(LICENSE_HEADER) || !LICENSE_COPYRIGHT.test(text) || !text.includes(LICENSE_PERMISSION_CLAUSE)) {
+    throw new CheckError('manifest: LICENSE must contain the MIT header, copyright notice, and grant clause');
+  }
+}
+
+/** Enforce explicit Node floor and bounded DSH runtime range. */
+function checkEngines(manifest) {
+  if (!isPlainObject(manifest.engines)) {
+    throw new CheckError('manifest: missing engines object');
+  }
+  const node = manifest.engines.node;
+  if (
+    typeof node !== 'string' || !node.startsWith(LOWER_BOUND_PREFIX) ||
+    parseSemver(node.slice(LOWER_BOUND_PREFIX.length))?.preKind !== PRE_STABLE
+  ) {
+    throw new CheckError('manifest: engines.node must declare a >=X.Y.Z floor');
+  }
+  return parseDshRange(manifest.engines.dsh, 'engines.dsh');
+}
+
+/** Keep peer dependencies limited to the Web UI surface and aligned with `engines.dsh`. */
+function checkPeerDependencies(manifest, expectedRange) {
+  if (!isPlainObject(manifest.peerDependencies)) {
+    throw new CheckError('manifest: missing peerDependencies object');
+  }
+  const keys = Object.keys(manifest.peerDependencies);
+  if (keys.length !== 1 || keys[0] !== EXPECTED_DSH_PEER) {
+    throw new CheckError(`dependency review required: peerDependencies must declare only ${EXPECTED_DSH_PEER}`);
+  }
+  if (manifest.peerDependencies[EXPECTED_DSH_PEER] !== expectedRange) {
+    throw new CheckError(`manifest: peerDependencies[${EXPECTED_DSH_PEER}] must match engines.dsh`);
+  }
+}
+
+/** Verify that target profiles stay bounded to the supported Web UI hosts. */
+function checkProfiles(profiles) {
+  const seen = Array.isArray(profiles) ? new Set(profiles) : null;
+  if (!seen || profiles.length !== EXPECTED_PROFILES.length || EXPECTED_PROFILES.some((name) => !seen.has(name))) {
+    throw new CheckError(`manifest: dsh.compatibility.profiles must match [${EXPECTED_PROFILES.join(', ')}]`);
+  }
+}
+
+/** Confirm recorded releases are non-alpha and consistent with the declared range. */
+function checkDshReleases(releases, clauses) {
+  if (!isPlainObject(releases) || Object.keys(releases).length === 0) {
+    throw new CheckError('manifest: dsh.compatibility.dshReleases must be a non-empty object');
+  }
+  let compatibleCount = 0;
+  for (const [version, status] of Object.entries(releases)) {
+    const parsed = parseSemver(version);
+    if (!parsed || parsed.preKind === PRE_ZERO) {
+      throw new CheckError(`manifest: invalid or alpha DSH release version in dshReleases: ${version}`);
+    }
+    if (!DSH_RELEASE_STATUSES.has(status)) {
+      throw new CheckError(`manifest: invalid dshReleases status for ${version}`);
+    }
+    if (status === INCOMPATIBLE_RELEASE_STATUS && clauses.some((clause) => clauseCoversDsh(clause, parsed))) {
+      throw new CheckError(`manifest: incompatible release ${version} falls inside dsh.compatibility.dsh`);
+    }
+    if (status !== COMPATIBLE_RELEASE_STATUS) continue;
+    if (!clauses.some((clause) => clauseCoversStrictPeer(clause, parsed))) {
+      throw new CheckError(`manifest: compatible release ${version} falls outside dsh.compatibility.dsh`);
+    }
+    compatibleCount += 1;
+  }
+  if (compatibleCount === 0) {
+    throw new CheckError('manifest: dsh.compatibility.dshReleases must record at least one compatible release');
+  }
+}
+
+/** Enforce aligned engines, Web UI peer, and `dsh.compatibility` metadata as one contract. */
+function checkCompatibility(manifest) {
+  const clauses = checkEngines(manifest);
+  checkPeerDependencies(manifest, manifest.engines.dsh);
+  const compatibility = manifest.dsh?.compatibility;
+  if (!isPlainObject(compatibility)) {
+    throw new CheckError('manifest: missing dsh.compatibility object');
+  }
+  if (compatibility.dsh !== manifest.engines.dsh) {
+    throw new CheckError('manifest: dsh.compatibility.dsh must match engines.dsh');
+  }
+  checkDshReleases(compatibility.dshReleases, clauses);
+  checkProfiles(compatibility.profiles);
 }
 
 /** Reject traversal before matching so distribution entries cannot escape the package. */
@@ -321,7 +504,9 @@ function checkLoaderMetadata(manifest, files, listed) {
 function checkManifest(files) {
   const manifest = JSON.parse(read('package.json'));
   checkManifestShape(manifest);
+  checkCompatibility(manifest);
   const listed = checkDistribution(manifest, files);
+  checkLicense(manifest);
   checkExports(manifest, files, listed);
   checkLoaderMetadata(manifest, files, listed);
   return manifest;
@@ -361,7 +546,7 @@ try {
       env: { ...process.env, GIT_INDEX_FILE: process.env.PROJECT_HOOK_INDEX_FILE ?? process.env.GIT_INDEX_FILE },
     });
     const paths = output.split('\0').filter((path) =>
-      path && (LOCAL_SHELL.test(path) || (SOURCE_EXT.test(path) && !path.startsWith('.githooks/')))
+      path && (LOCAL_SHELL.test(path) || (SOURCE_FILE.test(path) && !path.startsWith('.githooks/')))
     );
     if (paths.length > 0) {
       requireTool('node');
@@ -374,12 +559,14 @@ try {
     const hookFiles = LOCAL_HOOK_DIRS.flatMap((directory) =>
       readdirSync(resolve(ROOT, '.githooks', directory)).map((name) => `.githooks/${directory}/${name}`)
     );
-    for (const path of [...files, ...hookFiles].filter((file) => SOURCE_EXT.test(file) || LOCAL_SHELL.test(file))) {
+    for (const path of [...files, ...hookFiles].filter((file) => SOURCE_FILE.test(file) || LOCAL_SHELL.test(file))) {
       checkSource(path);
     }
     const manifest = checkManifest(files);
     smoke(manifest);
-    console.log(`PASS ${mode}: syntax/static lint, JSON shape/locale keys, privacy, distribution, module smoke`);
+    console.log(
+      `PASS ${mode}: syntax/static lint, JSON shape/locale keys, privacy, license/compatibility, distribution, module smoke`,
+    );
   }
 } catch (error) {
   console.error(`FAIL check (${mode}): ${error.message}`);
