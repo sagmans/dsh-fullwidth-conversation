@@ -16,6 +16,19 @@ condition, so these rules are not desktop-only.
 Only two width custom properties are overridden. Theme, typography, spacing, and
 message-bubble geometry stay owned by the conversation renderer.
 
+## Compatibility
+
+| Requirement | Declared value |
+| --- | --- |
+| DSH range (`engines.dsh`, `dsh.compatibility.dsh`) | `>=0.2.2-rc.1 <0.3.0-0` |
+| Verified DSH release (`dsh.compatibility.dshReleases`) | `0.2.2-rc.5` (`compatible`) |
+| Target profiles (`dsh.compatibility.profiles`) | `web`, `desktop` |
+| Peer dependency | `@deepseek-ai/dsh-web-app` (`>=0.2.2-rc.1 <0.3.0-0`) |
+| Node.js runtime (`engines.node`) | `>=22.19.0` |
+
+The upper bound `<0.3.0-0` excludes `0.3.0` and all of its prereleases because
+DSH evaluates `engines.dsh` with prereleases enabled.
+
 ## Files
 
 | File | Purpose |
@@ -24,16 +37,40 @@ message-bubble geometry stay owned by the conversation renderer.
 | [index.js](index.js) | Host half; required by the Loader, no Host behavior |
 | [cordis.patch.yml](cordis.patch.yml) | Inserts the plugin row into the profile patch |
 | [Locales](locale/) | Plugin-manager title and description |
+| [LICENSE](LICENSE) | MIT license terms |
 
 ## Install from source
 
-Clone this repository, then install its directory through the DSH plugin
-manager. Keep the checkout in place: a local directory installation links to
-this source. The package name stays unchanged so an existing profile can keep
-its registration.
+This package keeps `@local/fullwidth-conversation` and `"private": true` so
+existing profile registrations stay intact, and is installed directly from a
+local checkout rather than npm.
+
+Clone the repository and link it into the `web` profile:
+
+```sh
+git clone https://github.com/sagmans/dsh-fullwidth-conversation.git
+dsh plugin --profile web add "link:$(pwd)/dsh-fullwidth-conversation"
+```
+
+For Desktop, the npm `@deepseek-ai/dsh` CLI rejects `--profile desktop` because
+DeepSeek Harness Desktop owns its Electron profile. Install the checkout
+directory through Desktop's **Plugins** UI, or open Desktop once to initialize
+its profile, quit it completely, and link the checkout with Desktop's bundled
+`dsh` command:
+
+```sh
+dsh plugin --profile desktop add "link:$(pwd)/dsh-fullwidth-conversation"
+```
+
+Keep the checkout in place: a local `link:` installation points directly to that
+source directory.
 
 ## Development
 
 For source changes, read
 [Development](https://github.com/sagmans/dsh-fullwidth-conversation/blob/main/docs/DEVELOPMENT.md)
 for setup, hooks, validation, and live verification limits.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

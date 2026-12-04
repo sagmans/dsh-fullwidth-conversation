@@ -31,11 +31,29 @@ Generic checks run before these extensions.
 The [native checker](../scripts/check.mjs) owns command modes, tool arguments,
 format rules, and validation bounds. It uses Node.js, Deno, shfmt, and
 shellcheck at the versions pinned in [mise.toml](../mise.toml), and fails closed
-when a required tool is missing or below its floor. It does not install packages
-or rewrite source.
+when a required tool is missing or below its floor. Those pins govern local
+validation tools and stay separate from the consumer runtime floor declared in
+[package.json](../package.json) (`engines.node`). The checker does not install
+packages or rewrite source.
 
-The full gate covers syntax, static lint, source hygiene, JSON shape, locale-key
-parity, privacy patterns, distribution, and module registration.
+The full gate covers syntax, static lint, source hygiene (including `LICENSE`),
+JSON shape, locale-key parity, privacy patterns, distribution, license parity,
+compatibility contract checks, and module registration. Specifically, it
+enforces:
+
+- private scoped ESM identity (`"private": true`), `"license": "MIT"`, and
+  distributed [LICENSE](../LICENSE) text;
+- empty `dependencies`, `devDependencies`, `optionalDependencies`, and bundled
+  dependencies;
+- `engines.node` (`>=X.Y.Z`) and bounded `engines.dsh` (`>=lower <upper-0`, no
+  single-version pins, `-0` lower bounds, or alpha targets);
+- `peerDependencies` declaring only `@deepseek-ai/dsh-web-app` matching
+  `engines.dsh`;
+- `dsh.compatibility` matching `engines.dsh`, recording at least one non-alpha
+  `compatible` entry in `dshReleases` covered under strict peer resolution,
+  rejecting any `incompatible` entry inside the DSH range, and listing
+  `profiles` as `web` and `desktop`.
+
 The smoke mode runs the same gate. Semantic JavaScript type checking requires
 application declarations and is not part of this gate.
 
@@ -46,9 +64,10 @@ node scripts/check.mjs staged
 ```
 
 Staged mode reads the selected index, including the hook-provided index for a
-partial commit. It checks selected source files, not the full package contract.
-Full mode also reads local hook extensions, including ignored local wrappers.
-A failure in such a wrapper is still a local gate failure.
+partial commit. It checks selected source files (including `LICENSE`), not the
+full package contract. Full mode also reads local hook extensions, including
+ignored local wrappers. A failure in such a wrapper is still a local gate
+failure.
 
 ## Documentation and quality
 
@@ -70,13 +89,19 @@ Keep these gates unchanged during documentation-only work.
 
 ## Evidence limits
 
-Module smoke proves one client registration and an importable Host export.
-It does not run the factory or prove CSS, DOM effects, cleanup, or panel layout.
-There is no separate unit-test suite in this repository.
+Module smoke proves one client registration, manifest contract validity, and an
+importable Host export. It does not run the factory or prove DSH runtime
+compatibility loading, CSS, DOM effects, cleanup, or panel layout. There is no
+separate unit-test suite in this repository.
 
-For runtime changes, exercise the installed bundle in a local Web UI.
-Inspect transcript and composer width, sidebar layout, handle visibility, narrow
-windows, and disposal. Include another panel that uses the handle attribute.
-For documentation-only changes, re-read the final text, resolve relative links,
-and run the Markdown and native gates. For code comments, also prove executable
+For runtime or compatibility changes, exercise the installed bundle in an
+isolated scratch `DSH_HOME` `web` profile (never mutating live
+`~/.dsh/profiles/*`). Verify zero compatibility warnings from
+`dsh plugin --profile web list`, verify incompatibility rejection against a
+mismatched runtime version, and inspect the live Web UI for stylesheet
+injection, conversation width custom-property overrides, console cleanliness,
+sidebar layout, handle visibility, narrow windows, and disposal. Include another
+panel that uses the handle attribute when changing selectors. For
+documentation-only changes, re-read the final text, resolve relative links, and
+run the Markdown and native gates. For code comments, also prove executable
 equivalence against the base source.

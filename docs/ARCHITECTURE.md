@@ -2,7 +2,10 @@
 
 ## Host and browser ownership
 
-The [manifest](../package.json) separates the Host and browser entries.
+The [manifest](../package.json) separates the Host and browser entries and
+declares the Web UI peer (`@deepseek-ai/dsh-web-app`), runtime engine floors
+(`engines.node`, `engines.dsh`), and `dsh.compatibility` metadata (`dsh`,
+verified `dshReleases`, and `profiles: ["web", "desktop"]`).
 The [patch](../cordis.patch.yml) activates the bundle under its package name.
 The [Host entry](../index.js) stays empty because width changes need no Host
 services. The [browser entry](../client.js) registers the same package identity
@@ -22,6 +25,13 @@ CSS in the browser entry own the exact values.
 
 ## Compatibility limits
 
+DSH enforces `engines.dsh` during plugin installation and profile startup with
+prereleases included in SemVer matching. The bounded `>=lower <upper-0` range
+declared in [package.json](../package.json) uses a `-0` prerelease ceiling so
+prereleases of the upper boundary do not match unintentionally, and aligns with
+both `peerDependencies["@deepseek-ai/dsh-web-app"]` and `dsh.compatibility.dsh`.
+Verified releases are recorded in `dsh.compatibility.dshReleases`.
+
 The width-property selector targets the chat body rather than the sidebar.
 However, the stylesheet hides every `[data-width-handle]` element on the page.
 That separate rule is global. It does not prove that other panels stay
@@ -30,8 +40,8 @@ not an enforced boundary.
 
 Hidden handles avoid a resize control for the formerly capped layout. Before a
 selector change, inspect the target renderer and other users of the handle
-attribute. Source registration alone cannot establish compatibility with a new
-renderer.
+attribute. Range metadata and source registration alone cannot establish
+compatibility with a new renderer.
 
 ## Owned lifecycle
 
