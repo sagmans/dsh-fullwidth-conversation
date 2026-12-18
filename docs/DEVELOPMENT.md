@@ -10,12 +10,11 @@ node scripts/check.mjs
 node scripts/check.mjs smoke
 ```
 
-The [setup wrapper](../scripts/setup-hooks) calls the
-[installer](../scripts/setup-hooks.mjs). The installer links hooks and extension
-directories into the default Git hooks directory. It never writes Git
-configuration. Custom hooks or a different effective hook path block setup.
-Resolve the conflict instead of replacing the existing hook. After a checkout
-move, run setup again because links refer to that checkout.
+Run [scripts/setup-hooks](../scripts/setup-hooks) once per clone. It sets local
+`core.hooksPath` to `.githooks`, verifies the five hook entrypoints are
+executable, warns if a worktree `core.hooksPath` overrides it or required
+scanners are missing, and prints the active hooks. It is idempotent and leaves
+non-hook configuration alone.
 
 Shared hook entrypoints and [library](../.githooks/lib/run-local.sh) come from a
 shared template. Update them at that source, not in this repository.
