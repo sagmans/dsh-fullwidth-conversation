@@ -7,11 +7,11 @@ condition, so these rules are not desktop-only.
 
 ## Behavior
 
-| Surface            | Before                          | After                                                   |
-| ------------------ | ------------------------------- | ------------------------------------------------------- |
-| Transcript column  | `min(64% of pane, 920px)`       | pane width minus a 32px gutter                          |
-| Composer card      | transcript width + 32px, capped | pane width minus the composer's own 16px side clearance |
-| Width drag handles | resized the capped column       | hidden, because the column is no longer capped          |
+| Surface            | Before                                           | After                                                   |
+| ------------------ | ------------------------------------------------ | ------------------------------------------------------- |
+| Transcript column  | `min(64% of pane, 880px)` (`920px` on `0.2.2`)   | pane width minus a 32px gutter                          |
+| Composer card      | transcript width + 32px, capped                  | pane width minus the composer's own 16px side clearance |
+| Width drag handles | resized the capped column                        | hidden, because the column is no longer capped          |
 
 Only two width custom properties are overridden. Theme, typography, spacing, and
 message-bubble geometry stay owned by the conversation renderer.
@@ -20,14 +20,16 @@ message-bubble geometry stay owned by the conversation renderer.
 
 | Requirement | Declared value |
 | --- | --- |
-| DSH range (`engines.dsh`, `dsh.compatibility.dsh`) | `>=0.2.2-rc.1 <0.3.0-0` |
-| Verified DSH release (`dsh.compatibility.dshReleases`) | `0.2.2-rc.5` (`compatible`) |
+| DSH range (`engines.dsh`, `dsh.compatibility.dsh`) | `>=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.1 <0.4.0-0` |
+| Verified DSH releases (`dsh.compatibility.dshReleases`) | `0.2.2-rc.5`, `0.3.0-rc.4` (`compatible`) |
 | Target profiles (`dsh.compatibility.profiles`) | `web`, `desktop` |
-| Peer dependency | `@deepseek-ai/dsh-web-app` (`>=0.2.2-rc.1 <0.3.0-0`) |
+| Peer dependency | `@deepseek-ai/dsh-web-app` (`>=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.1 <0.4.0-0`) |
 | Node.js runtime (`engines.node`) | `>=22.19.0` |
 
-The upper bound `<0.3.0-0` excludes `0.3.0` and all of its prereleases because
-DSH evaluates `engines.dsh` with prereleases enabled.
+The ceilings `<0.3.0-0` and `<0.4.0-0` exclude the next minor line's
+prereleases because DSH evaluates `engines.dsh` with prereleases enabled. Each
+supported release tuple (`0.2.2`, `0.3.0`) carries its own `-rc.1` lower bound
+so strict npm peer resolution matches its release candidates.
 
 ## Files
 
